@@ -23,6 +23,11 @@ bump=${1:-patch}
 branch=$(git rev-parse --abbrev-ref HEAD)
 [ "$branch" = main ] || die "on '$branch', expected main"
 
+# Catch a stale main before anything is committed or tagged.
+git fetch -q origin main
+[ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ] ||
+    die "main is not in sync with origin/main (pull and/or push first)"
+
 # --dry-run so nothing is written until every check has passed.
 tag="v$(uv version --bump "$bump" --dry-run --short)"
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
@@ -42,7 +47,13 @@ echo
 read -rp "Push $tag and publish it to PyPI? [y/N] " reply
 case $reply in
     y | Y)
-        git push --follow-tags
+        # --atomic: if the branch is rejected, the tag must not go out
+        # alone — a pushed tag publishes to PyPI regardless.
+        if ! git push --atomic --follow-tags; then
+            git tag -d "$tag" >/dev/null
+            git reset -q --hard HEAD~1
+            die "push failed, nothing published; version bump rolled back"
+        fi
         echo "pushed $tag — watch it at $(git remote get-url origin | sed 's/\.git$//')/actions"
         ;;
     *)
