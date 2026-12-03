@@ -23,7 +23,14 @@ from west.util import WestNotFound, west_topdir
 
 from . import imports, tracking
 from . import resolve as res
-from .manifest import ManifestError, ManifestFile, comment_ref, is_pinned
+from .manifest import (
+    IGNORE_DIRECTIVE,
+    ManifestError,
+    ManifestFile,
+    comment_ref,
+    is_ignored,
+    is_pinned,
+)
 
 try:
     __version__ = importlib.metadata.version("pin-west")
@@ -183,7 +190,37 @@ def _load(args) -> tuple[ManifestFile, list]:
     for p in projects:
         if p.name not in mf.blocks:
             raise ManifestError(f"could not locate project '{p.name}' in {mf.path}")
+    _warn_misplaced_ignores(mf)
     return mf, projects
+
+
+def _warn_misplaced_ignores(mf: ManifestFile) -> None:
+    """The ignore directive only counts on a direct project's revision line."""
+    for name, block in mf.blocks.items():
+        if name in mf.generated:
+            if is_ignored(block.comment):
+                print(
+                    f"warning: {name}: '{IGNORE_DIRECTIVE}' has no effect on an "
+                    "imported project (the managed section is regenerated); "
+                    "declare it as a direct project to pin it yourself"
+                )
+        elif is_ignored(block.name_comment):
+            print(
+                f"warning: {name}: '{IGNORE_DIRECTIVE}' must go on the "
+                f"'revision:' line (e.g. 'revision: main  # {IGNORE_DIRECTIVE}'); "
+                "ignoring it on the 'name:' line"
+            )
+
+
+def _ignored(mf: ManifestFile, name: str) -> bool:
+    """True (and reported) if pin-west should leave this project alone."""
+    if name in mf.generated:
+        return False
+    comment = mf.blocks[name].comment
+    if not is_ignored(comment):
+        return False
+    print(f"skip {name}: {comment}")
+    return True
 
 
 def _has_default_revision(mf: ManifestFile) -> bool:
@@ -249,7 +286,7 @@ def cmd_pin(args) -> int:
     errors: list[str] = []
 
     for p in projects:
-        if is_pinned(p.revision):
+        if _ignored(mf, p.name) or is_pinned(p.revision):
             continue
         ref = p.revision
         if frozen is not None:
@@ -352,8 +389,14 @@ def cmd_bump(args) -> int:
 
     has_default = _has_default_revision(mf)
     errors: list[str] = []
+    skipped: set[str] = set()
     for p in targets:
         block = mf.blocks[p.name]
+        # An explicitly named project with --ref overrides the directive (the
+        # rewritten comment drops it); everything else leaves it alone.
+        if not (args.ref and p.name in selected) and _ignored(mf, p.name):
+            skipped.add(p.name)
+            continue
         # Classify on the effective revision (defaults included); ignore
         # west's implicit 'master' when nothing was actually declared.
         revision = p.revision
@@ -411,7 +454,9 @@ def cmd_bump(args) -> int:
             _apply(mf, p.name, ref, resolved.sha, resolved.kind)
 
     if mf.has_generated_section:
-        mf = _regenerate_imports(mf, errors, token, scope=selected or None)
+        # ignored selections don't widen the scope: their trees hold too
+        scope_names = selected - skipped if selected else None
+        mf = _regenerate_imports(mf, errors, token, scope=scope_names)
     return _finish(mf, original, args, errors)
 
 
@@ -509,8 +554,11 @@ def cmd_check(args) -> int:
         else None
     )
 
-    failures = 0
+    failures = ignored = 0
     for p in projects:
+        if _ignored(mf, p.name):
+            ignored += 1
+            continue
         if not is_pinned(p.revision):
             if "pinned" in checks:
                 print(f"FAIL {p.name}: not pinned (revision: {p.revision})")
@@ -542,10 +590,12 @@ def cmd_check(args) -> int:
             detail = f" ({note})" if note else ""
             print(f"ok   {p.name}: {p.revision[:12]}{detail}")
 
+    checked = len(projects) - ignored
+    suffix = f" ({ignored} ignored)" if ignored else ""
     if failures:
-        print(f"{failures} of {len(projects)} project(s) failed checks")
+        print(f"{failures} of {checked} project(s) failed checks{suffix}")
         return 1
-    print(f"all {len(projects)} project(s) passed checks")
+    print(f"all {checked} project(s) passed checks{suffix}")
     return 0
 
 

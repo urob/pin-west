@@ -79,6 +79,11 @@ Zephyr/ZMK's west). Python 3.13, uv-managed. README.md documents the CLI.
   Guards: no downgrades, and moved *exact* release tags warn + hold (moved
   aliases are normal). Tag-vs-branch name ties resolve to the tag — matches
   git/west; verified against west's fetch path, don't change.
+- `# pin-west-ignore [(reason)]` on a direct project's `revision:` line opts
+  it out of `pin`/`bump`/`check` entirely (skip is reported, not a failure).
+  Only `bump PROJECT --ref` (project named explicitly) overrides it. Not
+  honored on `name:` lines or managed import entries (warned). Its imports
+  still resolve; scoped bumps don't widen to an ignored project's tree.
 - Bare `bump` = latest; flags only ever narrow (`--patch`, `--minor`,
   `--releases-only`). This direction was chosen deliberately.
 - GitHub token precedence: `--gh-token` > `GITHUB_TOKEN` > `GH_TOKEN` >

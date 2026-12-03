@@ -10,6 +10,7 @@ from pin_west.manifest import (
     ManifestError,
     ManifestFile,
     comment_ref,
+    is_ignored,
     is_pinned,
 )
 
@@ -45,6 +46,29 @@ class TestCommentRef:
     def test_empty(self):
         assert comment_ref(None) is None
         assert comment_ref("") is None
+
+
+class TestIsIgnored:
+    def test_bare(self):
+        assert is_ignored("pin-west-ignore")
+
+    def test_with_reason(self):
+        assert is_ignored("pin-west-ignore (last commit compatible with ZMK 0.3)")
+
+    def test_not_ignored(self):
+        assert not is_ignored(None)
+        assert not is_ignored("main (2026-08-17)")
+        assert not is_ignored("pin-west-ignore-me")
+        assert not is_ignored("see pin-west-ignore")
+
+    def test_parsed_from_revision_line(self):
+        mf = load("""\
+            manifest:
+              projects:
+                - name: foo
+                  revision: main  # pin-west-ignore (wip)
+            """)
+        assert is_ignored(mf.blocks["foo"].comment)
 
 
 class TestParsing:

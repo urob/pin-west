@@ -208,6 +208,50 @@ class TestIncludeImports:
         assert main(["bump", "-f", str(path)]) == 0
         assert f"revision: {b2}\n" in path.read_text()
 
+    def test_ignored_parent_holds_its_tree_on_scoped_bump(
+        self, remote, write_manifest, capsys
+    ):
+        parent_a, parent_b = remote("parentA"), remote("parentB")
+        child_a, child_b = remote("childA"), remote("childB")
+        a1 = child_a.commit("childA base")
+        child_b.commit("childB base")
+        parent_a.commit_file("a/west.yml", dep_manifest(child_a, "depA"))
+        parent_b.commit_file("b/west.yml", dep_manifest(child_b, "depB"))
+        path = write_manifest(two_parents(parent_a, parent_b))
+        assert main(["pin", "--include-imports", "-f", str(path)]) == 0
+        text = path.read_text()
+        # replace parentA's tracking comment with the directive
+        start = text.index(" # ", text.index("- name: parentA"))
+        end = text.index("\n", start)
+        path.write_text(text[:start] + " # pin-west-ignore" + text[end:])
+        child_a.commit("childA advances")
+        capsys.readouterr()
+
+        # naming only the ignored parent re-resolves nothing
+        assert main(["bump", "parentA", "-f", str(path)]) == 0
+        out = capsys.readouterr().out
+        assert "skip parentA: pin-west-ignore" in out
+        assert "0 added, 0 removed, 0 updated" in out
+        assert f"revision: {a1}\n" in path.read_text()
+
+    def test_ignore_on_managed_entry_warns(self, remote, write_manifest, capsys):
+        parent, child, shadowed = remote("parent"), remote("child"), remote("shadowed")
+        parent.commit_file("sub/west.yml", sub_manifest(child))
+        path = write_manifest(top_manifest(parent, shadowed))
+        assert main(["pin", "--include-imports", "-f", str(path)]) == 0
+        text = path.read_text()
+        sha = child.sha()
+        path.write_text(
+            text.replace(f"revision: {sha}\n", f"revision: {sha}  # pin-west-ignore\n")
+        )
+        new_head = child.commit("child moved")
+        capsys.readouterr()
+
+        assert main(["pin", "-f", str(path)]) == 0
+        out = capsys.readouterr().out
+        assert "has no effect on an imported project" in out
+        assert f"revision: {new_head}\n" in path.read_text()
+
     def test_winner_flip_rescues_held_entry(self, remote, write_manifest, capsys):
         # parentA's declaration of 'shared' wins initially; when parentA drops
         # it, parentB's (different-branch) declaration becomes the winner —

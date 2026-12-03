@@ -119,6 +119,12 @@ Pinned projects **without a tracking comment** are interpreted as exact releases
 if a matching release tag exists (see above), and otherwise fall back to
   latest-release → highest version tag → default branch.
 
+**Ignored projects**: Any project with a `# pin-west-ignore` or 
+`# pin-west-ignore (<reason>)` trailing comment in their `revision` field
+is ignored by all `pin-west` commands, unless explicitly overwritten with `--ref`.
+Imports declared by an ignored project are still resolved into the managed
+section (see below).
+
 **Unpinned projects** infer the declared intent from the manifest's `revision`
 field. Names that are both a branch and a tag resolve to the tag. 
 

@@ -2,6 +2,7 @@
 
 import re
 import shutil
+from textwrap import dedent
 
 import pytest
 
@@ -27,6 +28,88 @@ def test_version_flag(capsys):
         main(["--version"])
     assert exc.value.code == 0
     assert capsys.readouterr().out.startswith("pin-west ")
+
+
+IGNORE = "# pin-west-ignore (zmk 0.3 compat)"
+
+
+class TestIgnore:
+    def test_pin_leaves_floating_revision(self, remote, write_manifest, capsys):
+        path = write_manifest(project_manifest(remote(), f"main {IGNORE}"))
+        before = path.read_text()
+        assert main(["pin", "-f", str(path)]) == 0
+        assert path.read_text() == before
+        out = capsys.readouterr().out
+        assert "skip proj: pin-west-ignore (zmk 0.3 compat)" in out
+        assert "nothing to do" in out
+
+    def test_bump_holds_pinned_commit(self, remote, write_manifest, capsys):
+        # issue #8: no releases/tags, so an untracked pin would jump to main
+        repo = remote()
+        frozen = repo.sha()
+        repo.commit("breaking change")
+        path = write_manifest(project_manifest(repo, f"{frozen} {IGNORE}"))
+        before = path.read_text()
+        for argv in (["bump"], ["bump", "proj"], ["bump", "--ref", "main"]):
+            assert main([*argv, "-f", str(path)]) == 0
+            assert path.read_text() == before, argv
+            assert "skip proj: pin-west-ignore" in capsys.readouterr().out
+
+    def test_bump_floating_revision_is_left_alone(self, remote, write_manifest):
+        repo = remote()
+        repo.tag("v1.0.0")
+        path = write_manifest(project_manifest(repo, f"main {IGNORE}"))
+        before = path.read_text()
+        assert main(["bump", "-f", str(path)]) == 0
+        assert path.read_text() == before
+
+    def test_named_bump_with_ref_overrides(self, remote, write_manifest):
+        repo = remote()
+        frozen = repo.sha()
+        head = repo.commit("newer")
+        path = write_manifest(project_manifest(repo, f"{frozen} {IGNORE}"))
+        assert main(["bump", "proj", "--ref", "main", "-f", str(path)]) == 0
+        text = path.read_text()
+        assert re.search(rf"revision: {head} # main \({DATE}\)\n", text)
+        assert "pin-west-ignore" not in text
+
+    def test_check_skips_without_failing(self, remote, write_manifest, capsys):
+        # unpinned and commented: every check would fail if it ran
+        path = write_manifest(project_manifest(remote(), f"main {IGNORE}"))
+        assert main(["check", "--gh-token", "dummy", "-f", str(path)]) == 0
+        out = capsys.readouterr().out
+        assert "skip proj: pin-west-ignore" in out
+        assert "all 0 project(s) passed checks (1 ignored)" in out
+
+    def test_only_ignored_project_is_skipped(self, remote, write_manifest, capsys):
+        a, b = remote("a"), remote("b")
+        text = dedent(f"""\
+            manifest:
+              projects:
+                - name: a
+                  url: {a.url}
+                  revision: main {IGNORE}
+                - name: b
+                  url: {b.url}
+                  revision: main
+            """)
+        path = write_manifest(text)
+        assert main(["pin", "-f", str(path)]) == 0
+        out = path.read_text()
+        assert f"revision: main {IGNORE}\n" in out
+        assert re.search(rf"revision: {b.sha()} # main \({DATE}\)", out)
+
+    def test_name_line_directive_warns_and_is_ignored(
+        self, remote, write_manifest, capsys
+    ):
+        repo = remote()
+        path = write_manifest(
+            f"manifest:\n  projects:\n    - name: proj {IGNORE}\n"
+            f"      url: {repo.url}\n      revision: main\n"
+        )
+        assert main(["pin", "-f", str(path)]) == 0
+        assert "must go on the 'revision:' line" in capsys.readouterr().out
+        assert f"revision: {repo.sha()} # main" in path.read_text()
 
 
 class TestPin:
