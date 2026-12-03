@@ -18,6 +18,10 @@ _KEY_LINE = re.compile(r"^(\s*)(- )?([A-Za-z0-9_-]+):(.*)$")
 _PROJECTS = re.compile(r"^(\s*)projects:\s*(?:#.*)?$")
 _COMMENT_REF = re.compile(r"^(\S+)(?:\s+\(.*\))?$")
 
+# Trailing-comment directive: pin-west leaves the project alone entirely
+# (pin, bump, check). Optionally annotated: '# pin-west-ignore (reason)'.
+IGNORE_DIRECTIVE = "pin-west-ignore"
+
 GENERATED_BEGIN = "# --- imported projects pinned by pin-west; do not edit ---"
 GENERATED_END = "# --- end of imported projects ---"
 
@@ -37,6 +41,11 @@ def comment_ref(comment: str | None) -> str | None:
         return None
     m = _COMMENT_REF.match(comment.strip())
     return m.group(1) if m else None
+
+
+def is_ignored(comment: str | None) -> bool:
+    """True if a trailing comment is the pin-west-ignore directive."""
+    return comment_ref(comment) == IGNORE_DIRECTIVE
 
 
 def _split_comment(raw: str) -> tuple[str, str | None]:
