@@ -1,6 +1,6 @@
 [project]
 name = "pin-west"
-version = "0.3.0"
+version = "0.4.0"
 description = "Pin revisions in west manifests to exact commit SHAs"
 readme = "README.md"
 license = "MIT"
